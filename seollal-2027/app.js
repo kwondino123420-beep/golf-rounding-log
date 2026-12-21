@@ -76,13 +76,21 @@
     if (p.promo && p.promo.unitPrice && qty >= (p.promo.minQty || 1)) return p.promo.unitPrice;
     return basePrice(p);
   }
+  // N+M 증정 (기존 추석 사이트 BENEFITS 의 bonus 와 같은 개념): promo.bonus = { buy: 4, free: 1 }
+  const bonusOf = p => (p.promo && p.promo.bonus) || null;
+  const bonusText = b => `${b.buy}+${b.free}`;
   function minQty(p) { return S.flow === 'paid' ? 1 : (p.promo && p.promo.minQty) || 1; }
   const isOut = id => stock.soldOut.has(id);
 
   function cartLines() {
     return Object.keys(S.cart).filter(id => S.cart[id] > 0 && byId(id)).map(id => {
       const p = byId(id), qty = S.cart[id], up = unitPrice(p, qty);
-      return { id, p, qty, up, amount: up * qty, promo: up !== basePrice(p) };
+      const b = bonusOf(p), unit = b ? b.buy + b.free : 0;
+      // 1주문 1수령인이라 '주문 수량 = 받는 분 수량' — 기존 사이트의 증정 기준 논란이 없음
+      const free = b && S.flow !== 'paid' ? Math.floor(qty / unit) * b.free : 0;
+      const toNext = b ? (unit - (qty % unit)) % unit : 0;
+      return { id, p, qty, up, free, paidQty: qty - free, toNext, bonus: b,
+        amount: up * (qty - free), saved: up * free, promo: up !== basePrice(p) || free > 0 };
     });
   }
   const cartTotal = () => cartLines().reduce((a, l) => a + l.amount, 0);
@@ -377,11 +385,14 @@
     const bp = basePrice(p);
     const badges = [
       S.ocrIds.includes(p.id) ? '<span class="bd ocr">영수증 인식</span>' : '',
-      p.promo ? `<span class="bd promo">${p.promo.minQty ? p.promo.minQty + '개 이상' : '행사'}</span>` : '',
+      p.promo ? `<span class="bd promo">${bonusOf(p) ? bonusText(bonusOf(p)) : p.promo.minQty ? p.promo.minQty + '개 이상' : '행사'}</span>` : '',
+      p.freeShip != null ? `<span class="bd">${p.freeShip ? p.freeShip + '개↑ 무료배송' : '무료배송'}</span>` : '',
       p.limited ? '<span class="bd lim">한정 수량</span>' : '',
       !out && stock.low.has(p.id) ? '<span class="bd low">잔여 소량</span>' : '',
     ].join('');
-    const priceHtml = S.mode === 'pre' && p.prePrice && p.prePrice !== p.price ? `<s>${won(p.price)}</s>${won(bp)}` : won(bp);
+    const was = S.mode === 'pre' && p.prePrice && p.prePrice !== p.price ? p.price : p.listPrice && p.listPrice > bp ? p.listPrice : 0;
+    const priceHtml = was ? `<s>${won(was)}</s>${won(bp)}` : won(bp);
+    const line = qty ? cartLines().find(l => l.id === p.id) : null;
     let ctrl;
     if (out && !(paid && qty)) ctrl = '<span class="out-tag">품절</span>';
     else if (!qty) ctrl = `<button class="btn sm blue" data-add="${p.id}">담기</button>`;
@@ -390,7 +401,7 @@
       <div><div class="nm">${esc(p.name)}</div><div class="sp">${esc(p.cat)} · ${esc(p.spec || '')}</div>
         <div class="pr">${priceHtml}</div>${badges ? `<div class="badges">${badges}</div>` : ''}</div>
       <div>${ctrl}</div>
-      ${p.promo ? `<div class="promo-line">${esc(p.promo.label)}${!paid && p.promo.minQty > 1 ? ` · ${p.promo.minQty}개부터 주문` : ''}</div>` : ''}
+      ${p.promo ? `<div class="promo-line">${esc(p.promo.label)}${!paid && p.promo.minQty > 1 ? ` · ${p.promo.minQty}개부터 주문` : ''}${line && line.free ? ` · <b>지금 ${line.free}개 무료</b>` : ''}${line && line.bonus && line.toNext && !paid ? ` · ${line.toNext}개 더 담으면 ${line.bonus.free}개 무료` : ''}</div>` : ''}
       ${out && paid && qty ? '<div class="promo-line">현재 품절 상품입니다. 결제 완료 건은 담당자가 재고를 확인해 연락드립니다.</div>' : ''}
     </div>`;
   }
@@ -428,7 +439,7 @@
   function cartRows(editable) {
     return cartLines().map(l => `<div class="ci">
       <div><div class="nm">${esc(l.p.name)} ${S.ocrIds.includes(l.id) ? '<span class="bd ocr">인식</span>' : ''} ${isOut(l.id) ? '<span class="bd promo">품절</span>' : ''}</div>
-        <div class="meta">${won(l.up)} × ${l.qty}${l.promo ? ' · 행사가' : ''}</div></div>
+        <div class="meta">${won(l.up)} × ${l.qty}${l.free ? ` · ${bonusText(l.bonus)} 증정 ${l.free}개 무료 (결제 ${l.paidQty}개)` : l.promo ? ' · 행사가' : ''}</div></div>
       <div class="amt">${won(l.amount)}</div>
       ${editable ? `<div class="ctrl">${qtyCtrl(l.id, l.qty)}<button class="rm" data-rm="${l.id}">삭제</button></div>` : ''}
     </div>`).join('') || '<p class="muted">담은 상품이 없습니다.</p>';
@@ -530,6 +541,7 @@
     const outPaid = paid ? cartLines().filter(l => isOut(l.id)) : [];
     app.innerHTML = `<h1>주문 내용이 맞습니까?</h1>
       <p class="sub">받는 분 · 주소 · 수량을 한 번 더 확인해 주세요. 제출 후에는 이 내용으로 처리됩니다.</p>
+      <div class="notice warn" style="display:block"><b>⚠️ 접수 후에는 수정·취소가 안 될 수 있습니다</b><br>접수된 주문은 담당 직원이 발주에 직접 입력합니다. 입력 시점을 미리 알 수 없고, 담당자 부재 시간에는 연락이 닿아도 처리가 어렵습니다. 수정·취소가 필요하면 즉시 ${C.contact ? `<b>${esc(C.contact)}</b> 로 ` : '주문 점포로 '}문의해 주세요.</div>
       ${!C.endpoint ? '<div class="demo">미리보기 모드: 주문 저장 주소가 아직 설정되지 않아 시트에 쌓이지 않습니다.</div>' : ''}
       <div class="card"><div class="sec-t"><h2>상품</h2><span class="chip ${S.mode === 'pre' ? 'gold' : ''}">${esc(M().label)}</span></div>
         ${cartRows(false)}<div class="total"><span>합계</span><b>${won(cartTotal())}</b></div>
@@ -540,7 +552,7 @@
         <p class="muted" style="margin:8px 0 0;font-size:14px">${paid ? `영수증 ${S.receipt && S.receipt.approval ? '승인번호 ' + esc(S.receipt.approval) : '사진'}이 함께 접수됩니다.` : '접수 후 담당 점포에서 결제를 안내해 드립니다.'}</p></div>
       <div class="card"><h2>보내는 분</h2><dl class="kv"><dt>이름</dt><dd>${esc(s.name)}</dd><dt>연락처</dt><dd>${esc(s.phone)}</dd>${s.store ? `<dt>점포</dt><dd>${esc(s.store)}</dd>` : ''}${s.email ? `<dt>이메일</dt><dd>${esc(s.email)}</dd>` : ''}</dl></div>
       <div class="card"><h2>받는 분 <small class="muted">(1주문 1수령인)</small></h2><dl class="kv"><dt>이름</dt><dd>${esc(r.name)}</dd><dt>연락처</dt><dd>${esc(r.phone)}</dd><dt>주소</dt><dd>${r.zip ? '(' + esc(r.zip) + ') ' : ''}${esc(r.addr1)} ${esc(r.addr2)}</dd>${r.memo ? `<dt>메모</dt><dd>${esc(r.memo)}</dd>` : ''}</dl></div>
-      <label style="display:flex;gap:10px;align-items:flex-start;margin:6px 2px 14px;font-size:15px"><input type="checkbox" id="agree" style="width:20px;height:20px;margin-top:2px"><span>위 주문 내용(상품·수량·받는 분·주소)을 확인했고, 배송을 위한 개인정보 수집·이용에 동의합니다.</span></label>
+      <label style="display:flex;gap:10px;align-items:flex-start;margin:6px 2px 14px;font-size:15px"><input type="checkbox" id="agree" style="width:20px;height:20px;margin-top:2px"><span>위 주문 내용(상품·수량·받는 분·주소)을 확인했고, 접수 후 <b>담당자 부재 또는 발주 입력 완료</b> 시 수정·취소가 불가할 수 있음과 배송을 위한 개인정보 수집·이용에 동의합니다.</span></label>
       <div class="actions"><button class="btn ghost" id="back">수정</button><button class="btn pri" id="submit" disabled>주문 접수</button></div>`;
     $('#agree').onchange = e => ($('#submit').disabled = !e.target.checked);
     $('#back').onclick = prevStep;
@@ -572,8 +584,9 @@
       catalog: S.mode, catalogLabel: M().label,
       paid: S.flow === 'paid',
       sender: S.sender, recipient: S.recipient,
-      items: lines.map(l => ({ id: l.id, name: l.p.name, spec: l.p.spec || '', qty: l.qty, unitPrice: l.up, amount: l.amount, promo: l.promo ? (l.p.promo && l.p.promo.label) : '', soldOutAtSubmit: isOut(l.id), fromReceipt: S.ocrIds.includes(l.id) })),
+      items: lines.map(l => ({ id: l.id, name: l.p.name, spec: l.p.spec || '', qty: l.qty, freeQty: l.free, paidQty: l.paidQty, unitPrice: l.up, amount: l.amount, saved: l.saved, promo: l.promo ? (l.p.promo && l.p.promo.label) : '', soldOutAtSubmit: isOut(l.id), fromReceipt: S.ocrIds.includes(l.id) })),
       total: cartTotal(),
+      saved: lines.reduce((a, l) => a + l.saved, 0),
       receipt: S.flow === 'paid' && S.receipt ? { total: S.receipt.total, date: S.receipt.date, approval: S.receipt.approval, card: S.receipt.card, ocrText: (S.receipt.text || '').slice(0, 4000), image: S.receipt.imageDataUrl } : null,
       ua: navigator.userAgent.slice(0, 160),
     };
@@ -608,18 +621,38 @@
       ${S.result.demo ? '<div class="demo">미리보기 모드라 시트에는 저장되지 않았습니다.</div>' : ''}
       <div class="card slip" id="slip"><h3>주문 내역서</h3>
         <p style="margin:0 0 10px"><span class="oid">${esc(o.orderId)}</span> · ${esc(o.catalogLabel)} · <span class="status ${o.paid ? 'paid' : 'unpaid'}">${o.paid ? '결제 완료' : '결제 전'}</span></p>
-        ${o.items.map(i => `<div class="ci"><div><div class="nm">${esc(i.name)}</div><div class="meta">${won(i.unitPrice)} × ${i.qty}${i.promo ? ' · 행사가' : ''}</div></div><div class="amt">${won(i.amount)}</div></div>`).join('')}
+        ${o.items.map(i => `<div class="ci"><div><div class="nm">${esc(i.name)}</div><div class="meta">${won(i.unitPrice)} × ${i.qty}${i.freeQty ? ` · ${i.freeQty}개 증정` : i.promo ? ' · 행사가' : ''}</div></div><div class="amt">${won(i.amount)}</div></div>`).join('')}
         <div class="total"><span>합계</span><b>${won(o.total)}</b></div>
         <dl class="kv" style="margin-top:14px"><dt>보내는 분</dt><dd>${esc(s.name)} (${esc(s.phone)})</dd><dt>받는 분</dt><dd>${esc(r.name)} (${esc(r.phone)})</dd><dt>주소</dt><dd>${esc(r.addr1)} ${esc(r.addr2)}</dd><dt>접수</dt><dd>${fmtDate(o.createdAt)}</dd></dl>
         <p class="muted" style="font-size:13px;margin:10px 0 0">이 화면을 캡처해 두시면 주문 확인에 쓰실 수 있습니다.${s.email && !S.result.demo ? ' 같은 내용이 이메일로도 발송됩니다.' : ''}</p></div>
+      <div class="actions" style="margin-bottom:10px"><button class="btn ghost" id="saveImg">내역서 이미지 저장</button><button class="btn ghost" id="share">공유하기</button></div>
       <button class="btn blue block" id="another">다른 분께 보내기 (주문 추가)</button>
       <p class="muted" style="font-size:13px;text-align:center;margin:6px 0 14px">1주문 1수령인이라, 받는 분이 다르면 주문을 하나 더 만듭니다. 보내는 분 정보는 그대로 둡니다.</p>
-      <div class="actions"><button class="btn ghost" id="copy">내역 복사</button><button class="btn ghost" id="home">처음으로</button></div>`;
+      <div class="actions"><button class="btn ghost" id="copy">내역 복사</button><button class="btn ghost" id="csv">엑셀(CSV)</button><button class="btn ghost" id="home">처음으로</button></div>`;
     $('#copy').onclick = () => {
       const t = [`[${C.season} 특판 주문 내역서] ${o.orderId}`, `${o.catalogLabel} · ${o.paid ? '결제 완료' : '결제 전'}`,
         ...o.items.map(i => `- ${i.name} × ${i.qty} = ${won(i.amount)}`), `합계 ${won(o.total)}`,
         `보내는 분 ${s.name} ${s.phone}`, `받는 분 ${r.name} ${r.phone}`, `${r.addr1} ${r.addr2}`].join('\n');
       (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('복사했습니다.'), () => prompt('아래 내용을 복사하세요', t));
+    };
+    const imgName = `주문내역서_${o.orderId}.png`;
+    const saveImg = url => { const a = document.createElement('a'); a.href = url; a.download = imgName; document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 300); toast('주문 내역서 이미지를 저장했습니다.'); };
+    $('#saveImg').onclick = () => saveImg(orderImage(o));
+    $('#share').onclick = async () => {
+      const url = orderImage(o);
+      try {
+        const file = new File([await (await fetch(url)).blob()], imgName, { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file], title: '주문 내역서 ' + o.orderId });
+      } catch (e) { return; }
+      saveImg(url);
+    };
+    $('#csv').onclick = () => {
+      const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+      const head = ['주문일시', '주문번호', '카탈로그', '결제', '점포', '보내는분', '보내는분연락처', '받는분', '받는분연락처', '주소', '배송메모', '상품코드', '상품명', '단가', '수량', '증정수량', '결제수량', '금액', '행사'];
+      const rows = o.items.map(i => [fmtDate(o.createdAt), o.orderId, o.catalogLabel, o.paid ? '결제완료' : '결제전', s.store || STORE, s.name, s.phone, r.name, r.phone, `${r.zip ? '(' + r.zip + ') ' : ''}${r.addr1} ${r.addr2}`.trim(), r.memo || '', i.id, i.name, i.unitPrice, i.qty, i.freeQty || 0, i.paidQty || i.qty, i.amount, i.promo || '']);
+      const blob = new Blob(['\ufeff' + [head, ...rows].map(x => x.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = o.orderId + '.csv'; document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
     };
     $('#another').onclick = () => {
       const flow = S.flow, mode = S.mode, sender = S.sender;
@@ -628,6 +661,51 @@
       toast('보내는 분 정보는 그대로 두었습니다. 다음 받는 분의 주문을 만들어 주세요.');
     };
     $('#home').onclick = () => { const m = S.mode; S = freshState(); S.mode = m; go('start'); };
+  }
+
+  /* ---------------- 주문 내역서 이미지 (Canvas, 외부 라이브러리 없음) ---------------- */
+  function orderImage(o) {
+    const W = 760, PAD = 40, SC = 2, F = '"Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif';
+    const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+    const ops = []; let y = 0;
+    const wrap = (t, maxW) => { const out = []; let line = ''; for (const ch of String(t)) { if (ctx.measureText(line + ch).width > maxW && line) { out.push(line); line = ch; } else line += ch; } out.push(line); return out; };
+    const text = (t, o2 = {}) => { const { size = 15, weight = 400, color = '#1c1f23', x = PAD, gap = 6 } = o2; ctx.font = `${weight} ${size}px ${F}`;
+      for (const l of wrap(t, W - x - PAD)) { y += size; ops.push({ t: l, x, y, size, weight, color }); y += gap; } };
+    const rule = (c = '#e3e6ea', h = 1) => { y += 10; ops.push({ r: [PAD, y, W - PAD * 2, h], c }); y += h + 12; };
+    const pair = (l, v, color, big) => { y += big ? 24 : 19; ops.push({ t: l, x: PAD, y, size: big ? 18 : 15, weight: big ? 700 : 400, color: color || '#4b5563' }); ops.push({ t: v, x: W - PAD, y, size: big ? 24 : 15, weight: big ? 800 : 600, color: color || '#1c1f23', align: 'right' }); };
+    ops.push({ r: [0, 0, W, 118], c: '#0B2A6B' }); y = 30;
+    text(`${o.sender.store || STORE || 'GS25'} · ${C.team}`, { size: 18, weight: 700, color: '#fff', gap: 8 });
+    text(`${C.season} 선물세트 주문 내역서`, { size: 27, weight: 800, color: '#fff', gap: 4 });
+    y = 144;
+    text(`주문번호  ${o.orderId}`, { color: '#6b7280', gap: 4 });
+    text(`접수  ${fmtDate(o.createdAt)} · ${o.catalogLabel} · ${o.paid ? '결제 완료' : '결제 전'}`, { color: '#6b7280', gap: 4 });
+    rule();
+    text('보내는 분', { weight: 700, color: '#0B2A6B', gap: 8 });
+    text(`${o.sender.name}   ${o.sender.phone}`, { size: 17, weight: 700 });
+    rule();
+    text('받는 분 (1주문 1수령인)', { weight: 700, color: '#0B2A6B', gap: 8 });
+    text(`${o.recipient.name}   ${o.recipient.phone}`, { size: 17, weight: 700 });
+    text(`${o.recipient.zip ? '(' + o.recipient.zip + ') ' : ''}${o.recipient.addr1} ${o.recipient.addr2}`.trim(), { color: '#4b5563' });
+    if (o.recipient.memo) text('메모: ' + o.recipient.memo, { size: 14, color: '#6b7280' });
+    rule();
+    text('상품', { weight: 700, color: '#0B2A6B', gap: 10 });
+    o.items.forEach(i => {
+      text(`· ${i.name}  ${i.qty}개   ${won(i.amount)}`, { x: PAD + 8, gap: 4 });
+      if (i.freeQty) text(`  └ 증정 ${i.freeQty}개 무료, ${i.paidQty}개 결제`, { size: 14, color: '#0b6b3a', x: PAD + 8, gap: 4 });
+    });
+    rule('#1c1f23', 2);
+    if (o.saved) pair('증정 할인', '− ' + won(o.saved), '#0b6b3a');
+    pair(o.paid ? '결제 금액' : '예상 결제가', won(o.total), null, true); ops[ops.length - 1].color = '#C8102E';
+    y += 22;
+    text('본 내역서는 접수 확인용입니다. 접수 후에는 수정·취소가 안 될 수 있습니다.', { size: 13, color: '#9aa3ad' });
+    y += 20;
+    cv.width = W * SC; cv.height = Math.ceil(y) * SC; ctx.scale(SC, SC);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, y);
+    for (const op of ops) {
+      if (op.r) { ctx.fillStyle = op.c; ctx.fillRect(...op.r); continue; }
+      ctx.font = `${op.weight} ${op.size}px ${F}`; ctx.fillStyle = op.color; ctx.textAlign = op.align || 'left'; ctx.fillText(op.t, op.x, op.y);
+    }
+    return cv.toDataURL('image/png');
   }
 
   /* ---------------- 시트 ---------------- */

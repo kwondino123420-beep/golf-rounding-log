@@ -26,7 +26,7 @@ function setup() {
   ensure_(ss, SH_ORDER, ['주문번호', '접수시각', '카탈로그', '결제', '보내는분', '보내는분 연락처', '점포', '이메일',
     '받는분', '받는분 연락처', '우편번호', '주소', '상세주소', '배송메모', '상품요약', '총수량', '합계',
     '영수증합계', '합계일치', '결제일시', '승인번호', '카드', '영수증사진', '품절포함', '처리상태', '비고']);
-  ensure_(ss, SH_ITEM, ['주문번호', '접수시각', '카탈로그', '결제', '상품코드', '상품명', '구성', '수량', '단가', '금액', '행사', '영수증인식', '접수시품절', '받는분', '주소']);
+  ensure_(ss, SH_ITEM, ['주문번호', '접수시각', '카탈로그', '결제', '상품코드', '상품명', '구성', '수량', '증정수량', '결제수량', '단가', '금액', '행사', '영수증인식', '접수시품절', '받는분', '주소']);
   const st = ensure_(ss, SH_STOCK, ['상품코드', '상태(품절/소량/정상)', '상품명(참고)', '메모']);
   st.getRange('F1').setValue('업데이트 시각'); st.getRange('G1').setValue(Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm'));
   folder_();
@@ -99,7 +99,7 @@ function doPost(e) {
 
     const it = ss.getSheetByName(SH_ITEM);
     const rows = o.items.map(i => [o.orderId, when, o.catalogLabel || o.catalog, o.paid ? '결제완료' : '결제전',
-      i.id, i.name, i.spec, i.qty, i.unitPrice, i.amount, i.promo || '', i.fromReceipt ? 'Y' : '', i.soldOutAtSubmit ? 'Y' : '', r.name, `${r.addr1} ${r.addr2}`]);
+      i.id, i.name, i.spec, i.qty, i.freeQty || 0, i.paidQty || i.qty, i.unitPrice, i.amount, i.promo || '', i.fromReceipt ? 'Y' : '', i.soldOutAtSubmit ? 'Y' : '', r.name, `${r.addr1} ${r.addr2}`]);
     it.getRange(it.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
 
     notify_(o, when, imgUrl);

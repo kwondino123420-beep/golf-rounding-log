@@ -15,6 +15,9 @@
  *   modes     판매 카탈로그: ['pre','main'] / ['main'] / ['pre']
  *   promo     조건부 행사 { minQty: 10, label: '10개 이상 구매 시 …', unitPrice: 행사 단가(선택) }
  *             minQty 가 있으면 수량 입력이 minQty 부터 시작하고 그 아래로 못 내립니다.
+ *             N+M 증정은 promo.bonus = { buy: 4, free: 1 } (기존 추석 사이트 BENEFITS 의 bonus 와 동일)
+ *   listPrice 정상가 (할인 상품일 때 취소선으로 표시, 선택)
+ *   freeShip  무료배송 조건 수량 (0 = 무조건 무료배송, 선택)
  *   limited   한정 수량 상품 (주류 등) — 매일 품절 업데이트 대상
  *   aliases   영수증에 찍히는 다른 표기 (OCR 매칭용, 선택)
  * ===================================================================== */
@@ -37,7 +40,8 @@ window.PRODUCTS = [
 
   { id: 'S-G01', cat: '가공·생활', name: '[샘플] 스팸 복합 선물세트', spec: '8호', price: 39800, modes: ['main'],
     promo: { minQty: 10, label: '10개 이상 구매 시 개당 3,000원 할인', unitPrice: 36800 } },
-  { id: 'S-G02', cat: '가공·생활', name: '[샘플] 참기름·들기름 세트', spec: '2종', price: 24900, modes: ['main'] },
+  { id: 'S-G02', cat: '가공·생활', name: '[샘플] 참기름·들기름 세트', spec: '2종', price: 24900, modes: ['main'],
+    promo: { bonus: { buy: 4, free: 1 }, label: '4+1 증정 (5개 담으면 1개 무료)' } },
   { id: 'S-G03', cat: '가공·생활', name: '[샘플] 샴푸 생활 선물세트', spec: '6종', price: 19900, modes: ['main'] },
 
   { id: 'S-L01', cat: '주류', name: '[샘플] 싱글몰트 위스키 12년', spec: '700ml', price: 89000, modes: ['main'], limited: true },
