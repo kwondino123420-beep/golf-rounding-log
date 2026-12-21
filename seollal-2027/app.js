@@ -84,7 +84,12 @@
   const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);   // 한국 날짜
   const bonusLive = b => !!b && (!b.from || today() >= b.from);
   const bonusText = b => `${b.buy}+${b.free}`;
-  function minQty(p) { return S.flow === 'paid' ? 1 : (promoOf(p) && promoOf(p).minQty) || 1; }
+  /* 1주문 최소 수량: 행사 조건(minQty)이나 'N개 이상 구매 시 무료배송'(shipOf) 중 큰 값 */
+  function minQty(p) {
+    if (S.flow === 'paid') return 1;
+    const sh = shipOf(p) || 0;
+    return Math.max((promoOf(p) && promoOf(p).minQty) || 1, sh || 1);
+  }
   const isOut = id => stock.soldOut.has(id);
 
   function cartLines() {
@@ -409,7 +414,8 @@
       <div class="pm">${p.img ? `<img class="th" src="${esc(p.img)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div><div class="nm">${esc(p.name)}</div><div class="sp">${esc(p.cat)}${p.spec ? ' · ' + esc(p.spec) : ''}${p.keep ? ' · ' + esc(p.keep) : ''}</div>
         <div class="pr">${priceHtml}</div>${badges ? `<div class="badges">${badges}</div>` : ''}</div></div>
       <div>${ctrl}</div>
-      ${pm ? `<div class="promo-line">${esc(pm.label)}${!paid && pm.minQty > 1 ? ` · ${pm.minQty}개부터 주문` : ''}${line && line.free ? ` · <b>지금 ${line.free}개 무료</b>` : ''}${line && line.bonus && line.toNext && !paid ? ` · ${line.toNext}개 더 담으면 ${line.bonus.free}개 무료` : ''}</div>` : ''}
+      ${!paid && minQty(p) > 1 && !pm ? `<div class="promo-line">한 주문 최소 ${minQty(p)}개 · ${shipOf(p)}개 이상 구매 시 무료배송</div>` : ''}
+      ${pm ? `<div class="promo-line">${esc(pm.label)}${!paid && minQty(p) > 1 ? ` · 한 주문 최소 ${minQty(p)}개` : ''}${line && line.free ? ` · <b>지금 ${line.free}개 무료</b>` : ''}${line && line.bonus && line.toNext && !paid ? ` · ${line.toNext}개 더 담으면 ${line.bonus.free}개 무료` : ''}</div>` : ''}
       ${out && paid && qty ? '<div class="promo-line">현재 품절 상품입니다. 결제 완료 건은 담당자가 재고를 확인해 연락드립니다.</div>' : ''}
     </div>`;
   }
@@ -420,7 +426,7 @@
     const p = byId(id), min = minQty(p);
     v = Math.max(0, Math.min(999, Math.floor(Number(v) || 0)));
     if (v > 0 && isOut(id) && S.flow !== 'paid') { toast('품절된 상품입니다.'); v = 0; }
-    if (v > 0 && v < min) { if (!silent) toast(`${min}개 이상 구매 시 행사 적용 상품이라 ${min}개부터 주문됩니다.`); v = min; }
+    if (v > 0 && v < min) { if (!silent) toast(`이 상품은 한 주문에 ${min}개 이상 주문해야 합니다. ${min}개로 맞춥니다.`); v = min; }
     if (v) S.cart[id] = v; else delete S.cart[id];
     save();
   }
@@ -429,7 +435,7 @@
     scope.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
       const p = byId(b.dataset.add), min = minQty(p);
       setQty(p.id, min, true);
-      if (min > 1) toast(`${promoOf(p).label} — ${min}개부터 담았습니다.`);
+      if (min > 1) toast(`${min}개부터 담았습니다. (한 주문 최소 ${min}개)`);
       done();
     });
     scope.querySelectorAll('[data-inc]').forEach(b => b.onclick = () => { setQty(b.dataset.inc, (S.cart[b.dataset.inc] || 0) + 1); done(); });
