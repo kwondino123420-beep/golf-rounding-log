@@ -194,3 +194,6 @@ details.raw pre{white-space:pre-wrap;font-size:12px;background:#f3f5f9;border-ra
 
 .foot{text-align:center;color:var(--mute);font-size:12px;margin-top:24px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.pm{display:flex;gap:10px;align-items:flex-start;min-width:0}
+.th{width:64px;height:64px;border-radius:10px;object-fit:cover;flex:none;background:#eef1f4}

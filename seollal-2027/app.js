@@ -78,6 +78,8 @@
   }
   // N+M 증정 (기존 추석 사이트 BENEFITS 의 bonus 와 같은 개념): promo.bonus = { buy: 4, free: 1 }
   const bonusOf = p => (p.promo && p.promo.bonus) || null;
+  const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);   // 한국 날짜
+  const bonusLive = b => !!b && (!b.from || today() >= b.from);
   const bonusText = b => `${b.buy}+${b.free}`;
   function minQty(p) { return S.flow === 'paid' ? 1 : (p.promo && p.promo.minQty) || 1; }
   const isOut = id => stock.soldOut.has(id);
@@ -87,8 +89,8 @@
       const p = byId(id), qty = S.cart[id], up = unitPrice(p, qty);
       const b = bonusOf(p), unit = b ? b.buy + b.free : 0;
       // 1주문 1수령인이라 '주문 수량 = 받는 분 수량' — 기존 사이트의 증정 기준 논란이 없음
-      const free = b && S.flow !== 'paid' ? Math.floor(qty / unit) * b.free : 0;
-      const toNext = b ? (unit - (qty % unit)) % unit : 0;
+      const free = bonusLive(b) && S.flow !== 'paid' ? Math.floor(qty / unit) * b.free : 0;
+      const toNext = bonusLive(b) ? (unit - (qty % unit)) % unit : 0;
       return { id, p, qty, up, free, paidQty: qty - free, toNext, bonus: b,
         amount: up * (qty - free), saved: up * free, promo: up !== basePrice(p) || free > 0 };
     });
@@ -333,8 +335,13 @@
     if (!paid && !canOrder()) { go('start'); return; }
     const list = products();
     const cats = ['전체', ...new Set(list.map(p => p.cat))];
-    const q = (S.q || '').trim().toLowerCase();
-    const shown = list.filter(p => (S.cat === '전체' || p.cat === S.cat) && (!q || (p.name + ' ' + (p.spec || '') + ' ' + p.cat).toLowerCase().includes(q)));
+    const listHtml = qq => {
+      // 검색어가 있으면 분류와 상관없이 전체에서 찾음. 상품이 많을 때 '전체'는 앞부분만 보여 줌
+      const sh = list.filter(p => qq ? (p.name + ' ' + (p.spec || '') + ' ' + p.cat + ' ' + p.id).toLowerCase().includes(qq) : (S.cat === '전체' || p.cat === S.cat));
+      const CAP = 60, cut = !qq && S.cat === '전체' && sh.length > CAP * 2;
+      return (sh.length ? (cut ? sh.slice(0, CAP) : sh).map(pCard).join('') : '<p class="empty">검색 결과가 없습니다.</p>')
+        + (cut ? `<p class="empty">전체 ${sh.length}개 중 ${CAP}개만 보입니다. 위에서 분류를 고르거나 검색해 주세요.</p>` : '');
+    };
 
     const ocrBlock = paid ? `
       <div class="card"><div class="sec-t"><h2>영수증 인식 결과</h2><button class="btn sm ghost" id="viewR">영수증 보기</button></div>
@@ -349,20 +356,18 @@
         <div class="search"><input class="in" id="q" type="search" placeholder="상품명 검색" value="${esc(S.q)}" aria-label="상품 검색"></div>
         <div class="cats">${cats.map(c => `<button class="${S.cat === c ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div>
       </div>
-      <div class="plist">${shown.length ? shown.map(pCard).join('') : '<p class="empty">검색 결과가 없습니다.</p>'}</div>
+      <div class="plist">${listHtml((S.q || '').trim().toLowerCase())}</div>
       ${stock.updatedAt ? `<p class="foot">품절 현황 ${esc(stock.updatedAt)} 기준</p>` : ''}`;
 
     // 한글 입력(조합 중) 이 끊기지 않도록 검색창은 그대로 두고 목록만 다시 그림
     const qi = $('#q');
     qi.oninput = () => {
       S.q = qi.value; save();
-      const qq = S.q.trim().toLowerCase();
-      const sh = list.filter(p => (S.cat === '전체' || p.cat === S.cat) && (!qq || (p.name + ' ' + (p.spec || '') + ' ' + p.cat).toLowerCase().includes(qq)));
       const box = app.querySelector('.plist');
-      box.innerHTML = sh.length ? sh.map(pCard).join('') : '<p class="empty">검색 결과가 없습니다.</p>';
+      box.innerHTML = listHtml(S.q.trim().toLowerCase());
       bindQty(box);
     };
-    app.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { S.cat = b.dataset.cat; save(); render(); });
+    app.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { S.cat = b.dataset.cat; S.q = ''; save(); render(); });
     bindQty(app);
     const vr = $('#viewR'); if (vr) vr.onclick = () => openSheet('첨부한 영수증', `<img src="${S.receipt.previewUrl || S.receipt.imageDataUrl}" alt="영수증" style="width:100%;border-radius:12px">`);
 
@@ -391,15 +396,15 @@
       !out && stock.low.has(p.id) ? '<span class="bd low">잔여 소량</span>' : '',
     ].join('');
     const was = S.mode === 'pre' && p.prePrice && p.prePrice !== p.price ? p.price : p.listPrice && p.listPrice > bp ? p.listPrice : 0;
-    const priceHtml = was ? `<s>${won(was)}</s>${won(bp)}` : won(bp);
+    const priceHtml = p.priceNote ? esc(p.priceNote) : was ? `<s>${won(was)}</s>${won(bp)}` : won(bp);
     const line = qty ? cartLines().find(l => l.id === p.id) : null;
     let ctrl;
     if (out && !(paid && qty)) ctrl = '<span class="out-tag">품절</span>';
     else if (!qty) ctrl = `<button class="btn sm blue" data-add="${p.id}">담기</button>`;
     else ctrl = qtyCtrl(p.id, qty);
     return `<div class="p ${qty ? 'in-cart' : ''} ${out ? 'out' : ''}">
-      <div><div class="nm">${esc(p.name)}</div><div class="sp">${esc(p.cat)} · ${esc(p.spec || '')}</div>
-        <div class="pr">${priceHtml}</div>${badges ? `<div class="badges">${badges}</div>` : ''}</div>
+      <div class="pm">${p.img ? `<img class="th" src="${esc(p.img)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div><div class="nm">${esc(p.name)}</div><div class="sp">${esc(p.cat)}${p.spec ? ' · ' + esc(p.spec) : ''}${p.keep ? ' · ' + esc(p.keep) : ''}</div>
+        <div class="pr">${priceHtml}</div>${badges ? `<div class="badges">${badges}</div>` : ''}</div></div>
       <div>${ctrl}</div>
       ${p.promo ? `<div class="promo-line">${esc(p.promo.label)}${!paid && p.promo.minQty > 1 ? ` · ${p.promo.minQty}개부터 주문` : ''}${line && line.free ? ` · <b>지금 ${line.free}개 무료</b>` : ''}${line && line.bonus && line.toNext && !paid ? ` · ${line.toNext}개 더 담으면 ${line.bonus.free}개 무료` : ''}</div>` : ''}
       ${out && paid && qty ? '<div class="promo-line">현재 품절 상품입니다. 결제 완료 건은 담당자가 재고를 확인해 연락드립니다.</div>' : ''}
@@ -440,7 +445,7 @@
     return cartLines().map(l => `<div class="ci">
       <div><div class="nm">${esc(l.p.name)} ${S.ocrIds.includes(l.id) ? '<span class="bd ocr">인식</span>' : ''} ${isOut(l.id) ? '<span class="bd promo">품절</span>' : ''}</div>
         <div class="meta">${won(l.up)} × ${l.qty}${l.free ? ` · ${bonusText(l.bonus)} 증정 ${l.free}개 무료 (결제 ${l.paidQty}개)` : l.promo ? ' · 행사가' : ''}</div></div>
-      <div class="amt">${won(l.amount)}</div>
+      <div class="amt">${l.p.priceNote ? esc(l.p.priceNote) : won(l.amount)}</div>
       ${editable ? `<div class="ctrl">${qtyCtrl(l.id, l.qty)}<button class="rm" data-rm="${l.id}">삭제</button></div>` : ''}
     </div>`).join('') || '<p class="muted">담은 상품이 없습니다.</p>';
   }
