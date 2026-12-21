@@ -72,16 +72,19 @@
   function products() { return ALL.filter(p => (p.modes || ['main']).includes(S.mode)); }
   const byId = id => ALL.find(p => p.id === id);
   function basePrice(p) { return S.mode === 'pre' && p.prePrice ? p.prePrice : p.price; }
+  // 사전예약과 통합 카탈로그는 같은 상품이라도 증정 조건이 다를 수 있음 (prePromo / preFreeShip)
+  const promoOf = p => S.mode === 'pre' && p.prePromo !== undefined ? p.prePromo : p.promo;
+  const shipOf = p => S.mode === 'pre' && p.preFreeShip !== undefined ? p.preFreeShip : p.freeShip;
   function unitPrice(p, qty) {
-    if (p.promo && p.promo.unitPrice && qty >= (p.promo.minQty || 1)) return p.promo.unitPrice;
+    const pr = promoOf(p); if (pr && pr.unitPrice && qty >= (pr.minQty || 1)) return pr.unitPrice;
     return basePrice(p);
   }
   // N+M 증정 (기존 추석 사이트 BENEFITS 의 bonus 와 같은 개념): promo.bonus = { buy: 4, free: 1 }
-  const bonusOf = p => (p.promo && p.promo.bonus) || null;
+  const bonusOf = p => (promoOf(p) && promoOf(p).bonus) || null;
   const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);   // 한국 날짜
   const bonusLive = b => !!b && (!b.from || today() >= b.from);
   const bonusText = b => `${b.buy}+${b.free}`;
-  function minQty(p) { return S.flow === 'paid' ? 1 : (p.promo && p.promo.minQty) || 1; }
+  function minQty(p) { return S.flow === 'paid' ? 1 : (promoOf(p) && promoOf(p).minQty) || 1; }
   const isOut = id => stock.soldOut.has(id);
 
   function cartLines() {
@@ -272,7 +275,7 @@
       });
       if (skipped) return;
       const parsed = Receipt.parseReceipt(r.text, products(), id => {
-        const p = byId(id); return [...new Set([basePrice(p), p.price, p.prePrice, p.promo && p.promo.unitPrice].filter(Boolean))];
+        const p = byId(id); return [...new Set([basePrice(p), p.price, p.prePrice, p.promo && p.promo.unitPrice, p.prePromo && p.prePromo.unitPrice].filter(Boolean))];
       });
       S.cart = {}; S.ocrIds = [];
       parsed.items.forEach(it => { S.cart[it.id] = it.qty; S.ocrIds.push(it.id); });
@@ -387,11 +390,11 @@
 
   function pCard(p) {
     const qty = S.cart[p.id] || 0, out = isOut(p.id), paid = S.flow === 'paid';
-    const bp = basePrice(p);
+    const bp = basePrice(p), pm = promoOf(p);
     const badges = [
       S.ocrIds.includes(p.id) ? '<span class="bd ocr">영수증 인식</span>' : '',
-      p.promo ? `<span class="bd promo">${bonusOf(p) ? bonusText(bonusOf(p)) : p.promo.minQty ? p.promo.minQty + '개 이상' : '행사'}</span>` : '',
-      p.freeShip != null ? `<span class="bd">${p.freeShip ? p.freeShip + '개↑ 무료배송' : '무료배송'}</span>` : '',
+      pm ? `<span class="bd promo">${bonusOf(p) ? bonusText(bonusOf(p)) : pm.minQty ? pm.minQty + '개 이상' : '행사'}</span>` : '',
+      shipOf(p) != null ? `<span class="bd">${shipOf(p) ? shipOf(p) + '개↑ 무료배송' : '무료배송'}</span>` : '',
       p.limited ? '<span class="bd lim">한정 수량</span>' : '',
       !out && stock.low.has(p.id) ? '<span class="bd low">잔여 소량</span>' : '',
     ].join('');
@@ -406,7 +409,7 @@
       <div class="pm">${p.img ? `<img class="th" src="${esc(p.img)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div><div class="nm">${esc(p.name)}</div><div class="sp">${esc(p.cat)}${p.spec ? ' · ' + esc(p.spec) : ''}${p.keep ? ' · ' + esc(p.keep) : ''}</div>
         <div class="pr">${priceHtml}</div>${badges ? `<div class="badges">${badges}</div>` : ''}</div></div>
       <div>${ctrl}</div>
-      ${p.promo ? `<div class="promo-line">${esc(p.promo.label)}${!paid && p.promo.minQty > 1 ? ` · ${p.promo.minQty}개부터 주문` : ''}${line && line.free ? ` · <b>지금 ${line.free}개 무료</b>` : ''}${line && line.bonus && line.toNext && !paid ? ` · ${line.toNext}개 더 담으면 ${line.bonus.free}개 무료` : ''}</div>` : ''}
+      ${pm ? `<div class="promo-line">${esc(pm.label)}${!paid && pm.minQty > 1 ? ` · ${pm.minQty}개부터 주문` : ''}${line && line.free ? ` · <b>지금 ${line.free}개 무료</b>` : ''}${line && line.bonus && line.toNext && !paid ? ` · ${line.toNext}개 더 담으면 ${line.bonus.free}개 무료` : ''}</div>` : ''}
       ${out && paid && qty ? '<div class="promo-line">현재 품절 상품입니다. 결제 완료 건은 담당자가 재고를 확인해 연락드립니다.</div>' : ''}
     </div>`;
   }
@@ -426,7 +429,7 @@
     scope.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
       const p = byId(b.dataset.add), min = minQty(p);
       setQty(p.id, min, true);
-      if (min > 1) toast(`${p.promo.label} — ${min}개부터 담았습니다.`);
+      if (min > 1) toast(`${promoOf(p).label} — ${min}개부터 담았습니다.`);
       done();
     });
     scope.querySelectorAll('[data-inc]').forEach(b => b.onclick = () => { setQty(b.dataset.inc, (S.cart[b.dataset.inc] || 0) + 1); done(); });
@@ -589,7 +592,7 @@
       catalog: S.mode, catalogLabel: M().label,
       paid: S.flow === 'paid',
       sender: S.sender, recipient: S.recipient,
-      items: lines.map(l => ({ id: l.id, name: l.p.name, spec: l.p.spec || '', qty: l.qty, freeQty: l.free, paidQty: l.paidQty, unitPrice: l.up, amount: l.amount, saved: l.saved, promo: l.promo ? (l.p.promo && l.p.promo.label) : '', soldOutAtSubmit: isOut(l.id), fromReceipt: S.ocrIds.includes(l.id) })),
+      items: lines.map(l => ({ id: l.id, name: l.p.name, spec: l.p.spec || '', qty: l.qty, freeQty: l.free, paidQty: l.paidQty, unitPrice: l.up, amount: l.amount, saved: l.saved, promo: l.promo ? (promoOf(l.p) && promoOf(l.p).label) : '', soldOutAtSubmit: isOut(l.id), fromReceipt: S.ocrIds.includes(l.id) })),
       total: cartTotal(),
       saved: lines.reduce((a, l) => a + l.saved, 0),
       receipt: S.flow === 'paid' && S.receipt ? { total: S.receipt.total, date: S.receipt.date, approval: S.receipt.approval, card: S.receipt.card, ocrText: (S.receipt.text || '').slice(0, 4000), image: S.receipt.imageDataUrl } : null,

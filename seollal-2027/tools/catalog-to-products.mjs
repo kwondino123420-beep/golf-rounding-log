@@ -78,7 +78,7 @@ function build(x, list) {
   const bs = bcodes.map(c => { if (!BENEFITS[c]) unknown.add(c); return BENEFITS[c]; }).filter(Boolean);
   const cat = (CATS[list] || {})[x._class] || '기타';
   const desc = clean(x.description);
-  const p = { id: String(x.code), cat, name: clean(x.name), spec: desc.split('\n')[0].slice(0, 60), price: pp.price, modes: [list === 0 ? 'pre' : 'main'] };
+  const p = { id: String(x.code), cat, name: clean(x.name).replace(/\s*\n\s*/g, ' '), spec: desc.split('\n')[0].slice(0, 60), price: pp.price, modes: [list === 0 ? 'pre' : 'main'] };
   if (pp.priceNote) p.priceNote = pp.priceNote;
   const disc = bs.find(b => b.kind === 'discount');
   if (pp.listPrice && pp.listPrice > pp.price) p.listPrice = pp.listPrice;
@@ -103,7 +103,7 @@ function build(x, list) {
   if (info.length) p.keep = info.join('·');
   if (bs.some(b => b.kind === 'limit') || LIQUOR.has(cat)) p.limited = true;
   if (x.picture) p.img = `https://gs25mobile.com/2027_1st/goods/${x.picture}`;
-  p.desc = desc;
+
   return p;
 }
 
@@ -114,6 +114,10 @@ for (const [code, x] of main) {
     const q = build(pre.get(code), 0);
     p.modes = ['pre', 'main'];
     if (q.price && q.price !== p.price) p.prePrice = q.price;
+    // 사전예약 혜택(attached_e)이 통합과 다르면 사전예약 화면에서 쓸 조건을 따로 둠
+    if (JSON.stringify(q.promo || null) !== JSON.stringify(p.promo || null)) p.prePromo = q.promo || null;
+    if (q.freeShip !== p.freeShip) p.preFreeShip = q.freeShip ?? null;
+    if (q.limited) p.limited = true;
   }
   products.push(p);
 }
