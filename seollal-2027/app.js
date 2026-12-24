@@ -92,13 +92,23 @@
   }
   const isOut = id => stock.soldOut.has(id);
 
+  // 교차증정(bonus.group)은 같은 묶음에 담은 수량을 합쳐서 계산
+  const groupQty = g => Object.keys(S.cart).reduce((a, id) => {
+    const p = byId(id), b = p && bonusOf(p); return b && b.group === g ? a + S.cart[id] : a; }, 0);
+
   function cartLines() {
+    const left = {};   // 묶음별로 아직 나눠 주지 않은 증정 수량
     return Object.keys(S.cart).filter(id => S.cart[id] > 0 && byId(id)).map(id => {
       const p = byId(id), qty = S.cart[id], up = unitPrice(p, qty);
       const b = bonusOf(p), unit = b ? b.buy + b.free : 0;
       // 1주문 1수령인이라 '주문 수량 = 받는 분 수량' — 기존 사이트의 증정 기준 논란이 없음
-      const free = bonusLive(b) && S.flow !== 'paid' ? Math.floor(qty / unit) * b.free : 0;
-      const toNext = bonusLive(b) ? (unit - (qty % unit)) % unit : 0;
+      const total = b && b.group ? groupQty(b.group) : qty;
+      let free = bonusLive(b) && S.flow !== 'paid' ? Math.floor(total / unit) * b.free : 0;
+      if (b && b.group) {
+        if (left[b.group] === undefined) left[b.group] = free;
+        free = Math.min(qty, left[b.group]); left[b.group] -= free;
+      }
+      const toNext = bonusLive(b) ? (unit - (total % unit)) % unit : 0;
       return { id, p, qty, up, free, paidQty: qty - free, toNext, bonus: b,
         amount: up * (qty - free), saved: up * free, promo: up !== basePrice(p) || free > 0 };
     });

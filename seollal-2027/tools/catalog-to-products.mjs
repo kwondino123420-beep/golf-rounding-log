@@ -123,6 +123,18 @@ for (const [code, x] of main) {
 }
 for (const [code, x] of pre) if (!main.has(code)) products.push(build(x, 0));
 
+/* 교차증정: 묶음 안의 상품을 섞어 담아도 합계 수량으로 증정합니다.
+ * 상품 API 에는 없고 E-Book 지면 배너에만 있는 조건이라 여기에 적습니다. 카탈로그가 바뀌면 지면을 확인하세요. */
+const CROSS = [
+  { group: '한우 교차', codes: ['08-05', '08-06', '08-07', '08-08'],
+    main: { buy: 5, free: 1, from: BONUS_FROM }, pre: { buy: 2, free: 1 } },
+];
+for (const c of CROSS) for (const p of products.filter(p => c.codes.includes(p.id))) {
+  const make = b => ({ label: `${b.buy}+${b.free} 교차증정${b.from ? ' (1월 20일부터)' : ''}`, bonus: { ...b, group: c.group } });
+  if (p.modes.includes('main')) p.promo = make(c.main);
+  if (p.modes.includes('pre')) p.prePromo = make(c.pre);
+}
+
 const head = `/* =====================================================================
  * 상품 목록 — '27 설 통합 카탈로그 (+ 사전예약)
  * 자동 생성: node tools/catalog-to-products.mjs ${src.split(/[\\/]/).pop()}
