@@ -198,3 +198,6 @@ details.raw pre{white-space:pre-wrap;font-size:12px;background:#f3f5f9;border-ra
 
 .pm{display:flex;gap:10px;align-items:flex-start;min-width:0}
 .th{width:64px;height:64px;border-radius:10px;object-fit:cover;flex:none;background:#eef1f4}
+
+.ship-line{grid-column:1/-1;font-size:13px;color:#8a5a00;background:#fdf6e6;border-radius:8px;padding:6px 10px;margin-top:6px}
+.rno{font-size:22px;letter-spacing:6px;font-weight:800}

@@ -33,6 +33,7 @@
       cart: {},                 // id → qty
       ocrIds: [],               // 영수증에서 자동 인식된 상품
       receipt: null,            // {imageDataUrl, total, date, approval, card, text}
+      receiptNo: '',            // 영수증 상단 번호 5자리 (사진을 못 찍는 점포용)
       q: '', cat: '전체',
       result: null,
     };
@@ -91,6 +92,14 @@
     return Math.max((promoOf(p) && promoOf(p).minQty) || 1, sh || 1);
   }
   const isOut = id => stock.soldOut.has(id);
+  // 무료배송 조건 안내: freeShip 0 = 조건 없이 무료, N = N개 이상 무료, 없음 = 카탈로그에 무료배송 표시 없음
+  function shipNotice(p, qty) {
+    const n = shipOf(p);
+    if (n == null) return '무료배송 상품이 아닙니다 (택배비가 따로 들 수 있음)';
+    if (n <= 1) return '';
+    if (S.flow !== 'paid') return `${n}개 미만은 무료배송이 안 되어, ${n}개부터 주문할 수 있습니다`;
+    return qty && qty < n ? `${n}개 미만이라 무료배송이 안 됩니다 (택배비가 따로 들 수 있음)` : `${n}개 이상 구매 시에만 무료배송`;
+  }
 
   // 교차증정(bonus.group)은 같은 묶음에 담은 수량을 합쳐서 계산
   const groupQty = g => Object.keys(S.cart).reduce((a, id) => {
@@ -141,6 +150,9 @@
   const phoneFmt = v => { const d = String(v).replace(/\D/g, '').slice(0, 11); return d.length < 4 ? d : d.length < 8 ? d.slice(0, 3) + '-' + d.slice(3) : d.slice(0, 3) + '-' + d.slice(3, d.length - 4) + '-' + d.slice(-4); };
   const validPhone = v => /^01[016789]-?\d{3,4}-?\d{4}$/.test(String(v).trim());
   const validEmail = v => !v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+  const phoneInput = (name, v) => `<input class="in" name="${name}" value="${esc(v)}" type="tel" inputmode="numeric" maxlength="13" data-phone placeholder="숫자만 입력 (01012345678)">`;
+  // 전화번호 칸에는 숫자만 받고 하이픈은 자동으로 넣음
+  document.addEventListener('input', e => { const t = e.target; if (t.matches && t.matches('[data-phone]')) t.value = phoneFmt(t.value); });
   let toastT;
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2600); }
 
@@ -205,13 +217,13 @@
 
       <div class="notice gold"><b>꼭 확인</b><ul>
         <li><b>1주문 = 받는 분 1명</b>입니다. 여러 곳에 보내시면 받는 분마다 주문을 나눠 주세요.</li>
-        <li>조건부 행사 상품(예: 10개 이상)은 조건 수량부터 담깁니다.</li>
+        <li><b>“N개↑ 무료배송” 상품은 N개 미만이면 무료배송이 안 됩니다.</b> 주문하실 때는 N개부터 담깁니다.</li>
         <li>주류 등 한정 수량 상품은 조기 품절될 수 있습니다.${stock.updatedAt ? ` <small>(품절 현황 ${esc(stock.updatedAt)} 기준)</small>` : ''}</li>
       </ul></div>
 
       <p class="ask">상품 결제를 이미 하셨나요?</p>
       <div class="yn">
-        <button class="y" data-flow="paid"><span class="ic">Y</span><span><b>네, 결제했어요</b><small>영수증 사진을 올리면 상품이 자동으로 입력됩니다</small></span></button>
+        <button class="y" data-flow="paid"><span class="ic">Y</span><span><b>네, 결제했어요</b><small>영수증 번호를 입력합니다. 사진을 올리면 상품이 자동 입력됩니다</small></span></button>
         <button class="n" data-flow="order" ${canOrder() ? '' : 'disabled'}><span class="ic">N</span><span><b>아니요, 주문부터 할게요</b><small>주문인 정보 입력 후 상품을 고릅니다</small></span></button>
       </div>
       <p class="foot">문의 ${esc(C.contact || '담당 OFC')} · 입력하신 정보는 주문 처리에만 사용됩니다.</p>`;
@@ -231,8 +243,12 @@
   function vReceipt() {
     const r = S.receipt;
     app.innerHTML = `
-      <h1>영수증을 올려 주세요</h1>
-      <p class="sub">결제 영수증(카드 전표) 사진을 올리면 상품과 수량을 자동으로 채웁니다.</p>
+      <h1>영수증을 확인할게요</h1>
+      <p class="sub">영수증 번호는 꼭 입력해 주세요. 사진은 찍을 수 있을 때만 올리시면 됩니다.</p>
+      <div class="card"><label class="f" style="margin:0"><span>영수증 번호 상단 5자리<em>*</em></span>
+        <input class="in rno" id="rno" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="숫자 5자리" value="${esc(S.receiptNo)}"></label>
+        <small class="muted">영수증은 버리지 말고 담당자에게 전해 주세요. 사진 촬영이 안 되는 점포는 번호만 입력하면 됩니다.</small></div>
+      <h2 style="margin-top:18px">영수증 사진 <small class="muted">(선택)</small></h2>
       ${r ? receiptCard(r) : `
       <div id="drop">
         <label class="drop">
@@ -245,10 +261,11 @@
       <div id="ocrState"></div>
       <div class="notice info" style="margin-top:14px"><b>안내</b><span>인식은 휴대폰 안에서 처리됩니다. 인식이 틀려도 다음 화면에서 고칠 수 있습니다.</span></div>
       <div class="actions"><button class="btn ghost" id="back">이전</button>
-        <button class="btn pri" id="next" ${r ? '' : 'disabled'}>상품 확인하기</button></div>`;
+        <button class="btn pri" id="next">${r ? '상품 확인하기' : '사진 없이 상품 담기'}</button></div>`;
+    $('#rno').oninput = e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5); S.receiptNo = e.target.value; save(); };
     $('#back').onclick = prevStep;
     $('#next').onclick = () => {
-      if (!S.receipt || !S.receipt.imageDataUrl) return toast('영수증 사진을 다시 올려 주세요.');
+      if (!/^\d{5}$/.test(S.receiptNo || '')) { $('#rno').focus(); return toast('영수증 번호 5자리를 입력해 주세요.'); }
       nextStep();
     };
     ['#file', '#filePick'].forEach(sel => {
@@ -318,7 +335,7 @@
     return `<div class="card"><h2>${title}</h2>
       <label class="f"><span>점포명</span><input class="in" name="store" value="${esc(s.store)}" placeholder="예: LG 트윈타워점"></label>
       <label class="f"><span>이름<em>*</em></span><input class="in" name="name" value="${esc(s.name)}" autocomplete="name"></label>
-      <label class="f"><span>연락처<em>*</em></span><input class="in" name="phone" value="${esc(s.phone)}" inputmode="tel" autocomplete="tel" placeholder="010-0000-0000"></label>
+      <label class="f"><span>연락처<em>*</em></span>${phoneInput('phone', s.phone)}</label>
       <label class="f"><span>이메일 <small class="muted">(주문 내역서 받을 곳)</small></span><input class="in" name="email" value="${esc(s.email)}" inputmode="email" autocomplete="email"></label>
       <small class="muted">다음 주문을 위해 이 기기에만 저장됩니다.</small></div>`;
   }
@@ -368,7 +385,7 @@
     };
 
     const ocrBlock = paid ? `
-      <div class="card"><div class="sec-t"><h2>영수증 인식 결과</h2><button class="btn sm ghost" id="viewR">영수증 보기</button></div>
+      <div class="card"><div class="sec-t"><h2>${S.receipt ? '영수증 인식 결과' : '결제하신 상품'}</h2>${S.receipt ? '<button class="btn sm ghost" id="viewR">영수증 보기</button>' : ''}</div>
         ${S.ocrIds.length || cartCount() ? `<div id="cartRows">${cartRows(true)}</div>` : '<p class="muted" style="margin:0">아직 담긴 상품이 없습니다. 아래 목록에서 영수증과 같은 상품을 담아 주세요.</p>'}
         <div class="total"><span>담은 금액</span><b>${won(cartTotal())}</b></div>
         ${S.receipt && S.receipt.total ? `<p style="margin:6px 0 0;font-size:14px">영수증 합계 ${won(S.receipt.total)} · ${S.receipt.total === cartTotal() ? '<span class="match ok">일치</span>' : `<span class="match ng">차이 ${won(Math.abs(S.receipt.total - cartTotal()))} — 수량을 확인해 주세요</span>`}</p>` : ''}
@@ -415,7 +432,7 @@
     const badges = [
       S.ocrIds.includes(p.id) ? '<span class="bd ocr">영수증 인식</span>' : '',
       pm ? `<span class="bd promo">${bonusOf(p) ? bonusText(bonusOf(p)) : pm.minQty ? pm.minQty + '개 이상' : '행사'}</span>` : '',
-      shipOf(p) != null ? `<span class="bd">${shipOf(p) ? shipOf(p) + '개↑ 무료배송' : '무료배송'}</span>` : '',
+      shipOf(p) != null ? `<span class="bd">${shipOf(p) > 1 ? shipOf(p) + '개↑ 무료배송' : '무료배송'}</span>` : '<span class="bd">무료배송 아님</span>',
       p.limited ? '<span class="bd lim">한정 수량</span>' : '',
       !out && stock.low.has(p.id) ? '<span class="bd low">잔여 소량</span>' : '',
     ].join('');
@@ -430,7 +447,7 @@
       <div class="pm">${p.img ? `<img class="th" src="${esc(p.img)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div><div class="nm">${esc(p.name)}</div><div class="sp">${esc(p.cat)}${p.spec ? ' · ' + esc(p.spec) : ''}${p.keep ? ' · ' + esc(p.keep) : ''}</div>
         <div class="pr">${priceHtml}</div>${badges ? `<div class="badges">${badges}</div>` : ''}</div></div>
       <div>${ctrl}</div>
-      ${!paid && minQty(p) > 1 && !pm ? `<div class="promo-line">한 주문 최소 ${minQty(p)}개 · ${shipOf(p)}개 이상 구매 시 무료배송</div>` : ''}
+      ${shipNotice(p, qty) && (shipOf(p) != null || qty) ? `<div class="ship-line">🚚 ${shipNotice(p, qty)}</div>` : ''}
       ${pm ? `<div class="promo-line">${esc(pm.label)}${!paid && minQty(p) > 1 ? ` · 한 주문 최소 ${minQty(p)}개` : ''}${line && line.free ? ` · <b>지금 ${line.free}개 무료</b>` : ''}${line && line.bonus && line.toNext && !paid ? ` · ${line.toNext}개 더 담으면 ${line.bonus.free}개 무료` : ''}</div>` : ''}
       ${out && paid && qty ? '<div class="promo-line">현재 품절 상품입니다. 결제 완료 건은 담당자가 재고를 확인해 연락드립니다.</div>' : ''}
     </div>`;
@@ -472,6 +489,7 @@
         <div class="meta">${won(l.up)} × ${l.qty}${l.free ? ` · ${bonusText(l.bonus)} 증정 ${l.free}개 무료 (결제 ${l.paidQty}개)` : l.promo ? ' · 행사가' : ''}</div></div>
       <div class="amt">${l.p.priceNote ? esc(l.p.priceNote) : won(l.amount)}</div>
       ${editable ? `<div class="ctrl">${qtyCtrl(l.id, l.qty)}<button class="rm" data-rm="${l.id}">삭제</button></div>` : ''}
+      ${shipNotice(l.p, l.qty) ? `<div class="ship-line">🚚 ${shipNotice(l.p, l.qty)}</div>` : ''}
     </div>`).join('') || '<p class="muted">담은 상품이 없습니다.</p>';
   }
   function openCart() {
@@ -492,7 +510,7 @@
       <div class="notice gold" style="margin-bottom:12px"><b>1주문 1수령인</b><span>이 주문의 상품은 모두 아래 한 분께 배송됩니다. 다른 분께도 보내시려면 접수 후 <b>“다른 분께 보내기”</b>로 주문을 하나 더 만드세요.</span></div>
       ${book.length ? `<small class="muted">최근 받는 분</small><div class="book">${book.map((b, i) => `<button type="button" data-book="${i}"><b>${esc(b.name)}</b>${esc((b.addr1 || '').slice(0, 14))}…</button>`).join('')}</div>` : ''}
       <label class="f"><span>받는 분 이름<em>*</em></span><input class="in" name="rname" value="${esc(r.name)}"></label>
-      <label class="f"><span>받는 분 연락처<em>*</em></span><input class="in" name="rphone" value="${esc(r.phone)}" inputmode="tel" placeholder="010-0000-0000"></label>
+      <label class="f"><span>받는 분 연락처<em>*</em></span>${phoneInput('rphone', r.phone)}</label>
       <label class="f"><span>주소<em>*</em></span>
         <div class="row"><input class="in" name="zip" value="${esc(r.zip)}" placeholder="우편번호" readonly style="max-width:120px"><button type="button" class="btn ghost" id="findAddr">주소 검색</button></div>
         <input class="in" name="addr1" value="${esc(r.addr1)}" placeholder="기본 주소 (주소 검색 또는 직접 입력)" style="margin-top:8px">
@@ -578,8 +596,8 @@
         ${paid && S.receipt && S.receipt.total && S.receipt.total !== cartTotal() ? `<div class="notice warn" style="margin:10px 0 0"><span>영수증 합계(${won(S.receipt.total)})와 다릅니다. 이대로 제출하면 담당자가 영수증을 보고 확인합니다.</span></div>` : ''}
         ${outPaid.length ? `<div class="notice warn" style="margin:10px 0 0"><span>현재 품절: ${outPaid.map(l => esc(l.p.name)).join(', ')} — 담당자가 재고 확인 후 연락드립니다.</span></div>` : ''}
       </div>
-      <div class="card"><h2>결제</h2><span class="status ${paid ? 'paid' : 'unpaid'}">${paid ? '결제 완료 · 영수증 첨부' : '결제 전'}</span>
-        <p class="muted" style="margin:8px 0 0;font-size:14px">${paid ? `영수증 ${S.receipt && S.receipt.approval ? '승인번호 ' + esc(S.receipt.approval) : '사진'}이 함께 접수됩니다.` : '접수 후 담당 점포에서 결제를 안내해 드립니다.'}</p></div>
+      <div class="card"><h2>결제</h2><span class="status ${paid ? 'paid' : 'unpaid'}">${paid ? `결제 완료 · 영수증 번호 ${esc(S.receiptNo)}` : '결제 전'}</span>
+        <p class="muted" style="margin:8px 0 0;font-size:14px">${paid ? (S.receipt ? '영수증 사진이 함께 접수됩니다.' : '사진 없이 접수합니다. 영수증은 담당자에게 전해 주세요.') : '접수 후 담당 점포에서 결제를 안내해 드립니다.'}</p></div>
       <div class="card"><h2>보내는 분</h2><dl class="kv"><dt>이름</dt><dd>${esc(s.name)}</dd><dt>연락처</dt><dd>${esc(s.phone)}</dd>${s.store ? `<dt>점포</dt><dd>${esc(s.store)}</dd>` : ''}${s.email ? `<dt>이메일</dt><dd>${esc(s.email)}</dd>` : ''}</dl></div>
       <div class="card"><h2>받는 분 <small class="muted">(1주문 1수령인)</small></h2><dl class="kv"><dt>이름</dt><dd>${esc(r.name)}</dd><dt>연락처</dt><dd>${esc(r.phone)}</dd><dt>주소</dt><dd>${r.zip ? '(' + esc(r.zip) + ') ' : ''}${esc(r.addr1)} ${esc(r.addr2)}</dd>${r.memo ? `<dt>메모</dt><dd>${esc(r.memo)}</dd>` : ''}</dl></div>
       <label style="display:flex;gap:10px;align-items:flex-start;margin:6px 2px 14px;font-size:15px"><input type="checkbox" id="agree" style="width:20px;height:20px;margin-top:2px"><span>위 주문 내용(상품·수량·받는 분·주소)을 확인했고, 접수 후 <b>담당자 부재 또는 발주 입력 완료</b> 시 수정·취소가 불가할 수 있음과 배송을 위한 개인정보 수집·이용에 동의합니다.</span></label>
@@ -613,6 +631,7 @@
       createdAt: new Date().toISOString(),
       catalog: S.mode, catalogLabel: M().label,
       paid: S.flow === 'paid',
+      receiptNo: S.flow === 'paid' ? S.receiptNo : '',
       sender: S.sender, recipient: S.recipient,
       items: lines.map(l => ({ id: l.id, name: l.p.name, spec: l.p.spec || '', qty: l.qty, freeQty: l.free, paidQty: l.paidQty, unitPrice: l.up, amount: l.amount, saved: l.saved, promo: l.promo ? (promoOf(l.p) && promoOf(l.p).label) : '', soldOutAtSubmit: isOut(l.id), fromReceipt: S.ocrIds.includes(l.id) })),
       total: cartTotal(),
@@ -647,10 +666,10 @@
     if (!o) return go('start');
     const r = o.recipient, s = o.sender;
     app.innerHTML = `<div class="done-hero"><div class="ck">✓</div><h1>주문이 접수되었습니다</h1>
-      <p class="sub">${o.paid ? '영수증과 함께 접수되었습니다. 담당자가 확인 후 발송합니다.' : '담당 점포에서 결제를 안내해 드립니다.'}</p></div>
+      <p class="sub">${o.paid ? '접수되었습니다. 담당자가 영수증을 확인한 뒤 발송합니다. 영수증을 담당자에게 전해 주세요.' : '담당 점포에서 결제를 안내해 드립니다.'}</p></div>
       ${S.result.demo ? '<div class="demo">미리보기 모드라 시트에는 저장되지 않았습니다.</div>' : ''}
       <div class="card slip" id="slip"><h3>주문 내역서</h3>
-        <p style="margin:0 0 10px"><span class="oid">${esc(o.orderId)}</span> · ${esc(o.catalogLabel)} · <span class="status ${o.paid ? 'paid' : 'unpaid'}">${o.paid ? '결제 완료' : '결제 전'}</span></p>
+        <p style="margin:0 0 10px"><span class="oid">${esc(o.orderId)}</span> · ${esc(o.catalogLabel)} · <span class="status ${o.paid ? 'paid' : 'unpaid'}">${o.paid ? '결제 완료' : '결제 전'}</span>${o.receiptNo ? ` · 영수증 ${esc(o.receiptNo)}` : ''}</p>
         ${o.items.map(i => `<div class="ci"><div><div class="nm">${esc(i.name)}</div><div class="meta">${won(i.unitPrice)} × ${i.qty}${i.freeQty ? ` · ${i.freeQty}개 증정` : i.promo ? ' · 행사가' : ''}</div></div><div class="amt">${won(i.amount)}</div></div>`).join('')}
         <div class="total"><span>합계</span><b>${won(o.total)}</b></div>
         <dl class="kv" style="margin-top:14px"><dt>보내는 분</dt><dd>${esc(s.name)} (${esc(s.phone)})</dd><dt>받는 분</dt><dd>${esc(r.name)} (${esc(r.phone)})</dd><dt>주소</dt><dd>${esc(r.addr1)} ${esc(r.addr2)}</dd><dt>접수</dt><dd>${fmtDate(o.createdAt)}</dd></dl>
@@ -660,7 +679,7 @@
       <p class="muted" style="font-size:13px;text-align:center;margin:6px 0 14px">1주문 1수령인이라, 받는 분이 다르면 주문을 하나 더 만듭니다. 보내는 분 정보는 그대로 둡니다.</p>
       <div class="actions"><button class="btn ghost" id="copy">내역 복사</button><button class="btn ghost" id="csv">엑셀(CSV)</button><button class="btn ghost" id="home">처음으로</button></div>`;
     $('#copy').onclick = () => {
-      const t = [`[${C.season} 특판 주문 내역서] ${o.orderId}`, `${o.catalogLabel} · ${o.paid ? '결제 완료' : '결제 전'}`,
+      const t = [`[${C.season} 특판 주문 내역서] ${o.orderId}`, `${o.catalogLabel} · ${o.paid ? '결제 완료' : '결제 전'}${o.receiptNo ? ' · 영수증 ' + o.receiptNo : ''}`,
         ...o.items.map(i => `- ${i.name} × ${i.qty} = ${won(i.amount)}`), `합계 ${won(o.total)}`,
         `보내는 분 ${s.name} ${s.phone}`, `받는 분 ${r.name} ${r.phone}`, `${r.addr1} ${r.addr2}`].join('\n');
       (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('복사했습니다.'), () => prompt('아래 내용을 복사하세요', t));
@@ -678,8 +697,8 @@
     };
     $('#csv').onclick = () => {
       const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
-      const head = ['주문일시', '주문번호', '카탈로그', '결제', '점포', '보내는분', '보내는분연락처', '받는분', '받는분연락처', '주소', '배송메모', '상품코드', '상품명', '단가', '수량', '증정수량', '결제수량', '금액', '행사'];
-      const rows = o.items.map(i => [fmtDate(o.createdAt), o.orderId, o.catalogLabel, o.paid ? '결제완료' : '결제전', s.store || STORE, s.name, s.phone, r.name, r.phone, `${r.zip ? '(' + r.zip + ') ' : ''}${r.addr1} ${r.addr2}`.trim(), r.memo || '', i.id, i.name, i.unitPrice, i.qty, i.freeQty || 0, i.paidQty || i.qty, i.amount, i.promo || '']);
+      const head = ['주문일시', '주문번호', '카탈로그', '결제', '점포', '보내는분', '보내는분연락처', '받는분', '받는분연락처', '주소', '배송메모', '상품코드', '상품명', '단가', '수량', '증정수량', '결제수량', '금액', '행사', '영수증번호'];
+      const rows = o.items.map(i => [fmtDate(o.createdAt), o.orderId, o.catalogLabel, o.paid ? '결제완료' : '결제전', s.store || STORE, s.name, s.phone, r.name, r.phone, `${r.zip ? '(' + r.zip + ') ' : ''}${r.addr1} ${r.addr2}`.trim(), r.memo || '', i.id, i.name, i.unitPrice, i.qty, i.freeQty || 0, i.paidQty || i.qty, i.amount, i.promo || '', o.receiptNo || '']);
       const blob = new Blob(['\ufeff' + [head, ...rows].map(x => x.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = o.orderId + '.csv'; document.body.appendChild(a); a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
@@ -707,7 +726,7 @@
     text(`${o.sender.store || STORE || 'GS25'} · ${C.team}`, { size: 18, weight: 700, color: '#fff', gap: 8 });
     text(`${C.season} 선물세트 주문 내역서`, { size: 27, weight: 800, color: '#fff', gap: 4 });
     y = 144;
-    text(`주문번호  ${o.orderId}`, { color: '#6b7280', gap: 4 });
+    text(`주문번호  ${o.orderId}${o.receiptNo ? '  ·  영수증 ' + o.receiptNo : ''}`, { color: '#6b7280', gap: 4 });
     text(`접수  ${fmtDate(o.createdAt)} · ${o.catalogLabel} · ${o.paid ? '결제 완료' : '결제 전'}`, { color: '#6b7280', gap: 4 });
     rule();
     text('보내는 분', { weight: 700, color: '#0B2A6B', gap: 8 });
