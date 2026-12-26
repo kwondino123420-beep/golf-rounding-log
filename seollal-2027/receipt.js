@@ -7,7 +7,9 @@
  * 인식 결과는 항상 고객이 확인·수정한 뒤 제출됩니다.
  * ===================================================================== */
 (function (root) {
-  const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+  // 인식 엔진과 한국어 데이터는 사이트에 함께 올림 (외부 서버가 막힌 사내망·데이터 환경에서도 동작)
+  const TESS_DIR = 'vendor/tesseract';
+  const tessPath = f => new URL(TESS_DIR + (f ? '/' + f : ''), document.baseURI).href;
 
   /* ---------- 문자열 정규화 · 유사도 ---------- */
   function norm(s) {
@@ -64,14 +66,17 @@
       const lt = textPart(line);
       if (lt.length < 3) return;
       if (/합계|총액|결제|받을|부가세|과세|면세|카드|승인|거스름|현금|포인트|할인합계/.test(line)) return;
+      // 30호/50호처럼 숫자만 다른 상품이 많아, 영수증에 찍힌 단가와 전체 글자(숫자 포함)로 가려냄
+      const near = nums(line).concat(i + 1 < lines.length ? nums(lines[i + 1]) : []);
+      const full = norm(line.replace(/\d[\d,]{3,}/g, ''));   // 금액을 뺀 상품명 부분
       let best = null;
       keys.forEach(({ p, keys }) => {
-        keys.forEach(k => {
-          const s = similarity(lt, k);
-          if (!best || s > best.s) best = { p, s };
-        });
+        const s = Math.max(0, ...keys.map(k => similarity(lt, k)));
+        if (s < 0.5) return;
+        const rank = s + (unitPrices(p.id).some(up => near.includes(up)) ? 0.3 : 0) + 0.2 * dice(full, norm(p.name));
+        if (!best || rank > best.rank) best = { p, s, rank };
       });
-      if (!best || best.s < 0.5) return;
+      if (!best) return;
 
       // 수량 추정: 이 줄 + 다음 줄 숫자에서 "단가 × 수량 = 금액" 조합을 찾음
       const pool = nums(line).concat(i + 1 < lines.length && !used.has(i + 1) ? nums(lines[i + 1]) : []);
@@ -150,7 +155,7 @@
     if (!tessPromise) {
       tessPromise = new Promise((res, rej) => {
         const s = document.createElement('script');
-        s.src = TESS_URL;
+        s.src = tessPath('tesseract.min.js');
         s.onload = () => res(root.Tesseract);
         s.onerror = () => { tessPromise = null; rej(new Error('인식 엔진을 불러오지 못했습니다.')); };
         document.head.appendChild(s);
@@ -167,6 +172,7 @@
     onProgress && onProgress(0.05, '인식 엔진 준비 중…');
     const T = await loadTesseract();
     const r = await T.recognize(ocrCanvas, 'kor+eng', {
+      workerPath: tessPath('worker.min.js'), corePath: tessPath(), langPath: tessPath(),
       logger: m => {
         if (!onProgress) return;
         if (m.status === 'recognizing text') onProgress(0.3 + m.progress * 0.7, '글자 읽는 중…');

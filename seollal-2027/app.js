@@ -234,11 +234,14 @@
       <h1>영수증을 올려 주세요</h1>
       <p class="sub">결제 영수증(카드 전표) 사진을 올리면 상품과 수량을 자동으로 채웁니다.</p>
       ${r ? receiptCard(r) : `
-      <label class="drop" id="drop">
-        <input type="file" accept="image/*" capture="environment" id="file">
-        <span class="big">🧾</span><b>영수증 사진 찍기 / 고르기</b>
-        <small class="muted">글자가 잘 보이게 평평하게 찍어 주세요</small>
-      </label>`}
+      <div id="drop">
+        <label class="drop">
+          <input type="file" accept="image/*" capture="environment" id="file">
+          <span class="big">📷</span><b>카메라로 영수증 찍기</b>
+          <small class="muted">영수증 전체가 나오게, 평평하고 밝은 곳에서 찍어 주세요</small>
+        </label>
+        <label class="btn ghost pick">앨범에서 사진 고르기<input type="file" accept="image/*" id="filePick" hidden></label>
+      </div>`}
       <div id="ocrState"></div>
       <div class="notice info" style="margin-top:14px"><b>안내</b><span>인식은 휴대폰 안에서 처리됩니다. 인식이 틀려도 다음 화면에서 고칠 수 있습니다.</span></div>
       <div class="actions"><button class="btn ghost" id="back">이전</button>
@@ -248,8 +251,10 @@
       if (!S.receipt || !S.receipt.imageDataUrl) return toast('영수증 사진을 다시 올려 주세요.');
       nextStep();
     };
-    const file = $('#file');
-    if (file) file.onchange = () => file.files[0] && runOcr(file.files[0]);
+    ['#file', '#filePick'].forEach(sel => {
+      const f = $(sel);
+      if (f) f.onchange = () => f.files[0] && runOcr(f.files[0]);
+    });
     const again = $('#again');
     if (again) again.onclick = () => { S.receipt = null; S.cart = {}; S.ocrIds = []; save(); render(); };
   }

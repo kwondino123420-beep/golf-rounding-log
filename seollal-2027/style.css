@@ -136,6 +136,7 @@ label.f>span em{color:var(--red);font-style:normal;margin-left:2px}
 /* receipt */
 .drop{display:block;border:2px dashed #b9c6dc;border-radius:16px;background:#fff;text-align:center;padding:28px 16px;cursor:pointer}
 .drop b{display:block;font-size:17px;margin-top:6px}
+.pick{display:block;text-align:center;margin-top:8px;cursor:pointer}
 .drop .big{font-size:38px;line-height:1}
 .drop input{display:none}
 .rprev{display:grid;grid-template-columns:110px 1fr;gap:14px;align-items:start}
